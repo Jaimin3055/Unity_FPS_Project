@@ -1,15 +1,9 @@
 using UnityEngine;
 
-// One asset per weapon type (SMG, Rifle, Sniper, Pistol, Shotgun, Melee).
-// Right-click in Project window -> Create -> Weapons -> Weapon Data
-// to make a new one, then fill in the numbers for that weapon.
+
 [CreateAssetMenu(fileName = "NewWeaponData", menuName = "Weapons/Weapon Data")]
 public class WeaponData : ScriptableObject
 {
-    // Used by EnemyEquipment to pick which Locomotion animation set to play.
-    // The int value of this enum is sent straight to the Animator's
-    // "WeaponType" parameter - so the numbering here must match the
-    // numbering you use for the Blend Tree conditions in the Animator.
     public enum WeaponCategory
     {
         Unarmed = 0,
@@ -42,4 +36,13 @@ public class WeaponData : ScriptableObject
     [Header("Recoil")]
     public float recoilKick = 2f;
     public float recoilRecoverySpeed = 6f;
+
+    [Header("Audio")]
+    public AudioClip fireSound;
+    [Range(0f, 1f)] public float fireVolume = 1f;
+
+    [Header("Visual Effects")]
+    public GameObject muzzleFlashPrefab; 
+    public float muzzleFlashLifetime = 0.1f; 
+    public GameObject impactEffectPrefab;  
 }
