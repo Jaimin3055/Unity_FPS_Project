@@ -1,8 +1,8 @@
 using UnityEngine;
 
-// This script no longer decides WHEN to fire - EnemyAI decides that
-// (it's the single source of truth for state). EnemyAI calls
-// TickFiring() every frame while it's in the RangedAttack state.
+// EnemyAI decides WHEN to fire - this script handles the actual shot:
+// raycast damage, muzzle flash, fire sound, and impact effect.
+[RequireComponent(typeof(AudioSource))]
 public class EnemyShooting : MonoBehaviour
 {
     [Header("References")]
@@ -16,6 +16,7 @@ public class EnemyShooting : MonoBehaviour
 
     private const string ANIM_SHOOT = "Shoot";
 
+    private AudioSource audioSource;
     private float fireTimer = 0f;
     private float currentRecoil = 0f;
 
@@ -23,6 +24,8 @@ public class EnemyShooting : MonoBehaviour
     {
         if (animator == null)
             animator = GetComponent<Animator>();
+
+        audioSource = GetComponent<AudioSource>();
     }
 
     // Called by EnemyAI every frame while in RangedAttack state.
@@ -44,14 +47,17 @@ public class EnemyShooting : MonoBehaviour
             animator.SetTrigger(ANIM_SHOOT);
 
         currentRecoil += weapon.recoilKick;
-        // Actual damage happens in OnFireHit(), called from an Animation
-        // Event on the firing clip at the muzzle-flash frame.
+        // Damage, sound and muzzle flash all happen in OnFireHit(), called
+        // from an Animation Event on the firing clip at the muzzle-flash frame -
+        // this keeps the visual/audio timing perfectly synced to the animation.
     }
 
     // Call this from an Animation Event on the firing clip.
     public void OnFireHit()
     {
         if (firePoint == null || player == null || weapon == null) return;
+
+        PlayFireEffects();
 
         for (int i = 0; i < weapon.pelletsPerShot; i++)
         {
@@ -67,9 +73,35 @@ public class EnemyShooting : MonoBehaviour
                 if (playerHealth != null)
                     playerHealth.TakeDamage(weapon.damagePerPellet);
 
+                SpawnImpactEffect(hit);
+
                 Debug.Log($"{name} ({weapon.weaponName}) hits player for {weapon.damagePerPellet} damage.");
             }
         }
+    }
+
+    void PlayFireEffects()
+    {
+        // Muzzle flash
+        if (weapon.muzzleFlashPrefab != null)
+        {
+            GameObject flash = Instantiate(weapon.muzzleFlashPrefab, firePoint.position, firePoint.rotation, firePoint);
+            Destroy(flash, weapon.muzzleFlashLifetime);
+        }
+
+        // Fire sound
+        if (weapon.fireSound != null && audioSource != null)
+        {
+            audioSource.PlayOneShot(weapon.fireSound, weapon.fireVolume);
+        }
+    }
+
+    void SpawnImpactEffect(RaycastHit hit)
+    {
+        if (weapon.impactEffectPrefab == null) return;
+
+        GameObject impact = Instantiate(weapon.impactEffectPrefab, hit.point, Quaternion.LookRotation(hit.normal));
+        Destroy(impact, 2f);
     }
 
     Vector3 ApplySpread(Vector3 dir)
