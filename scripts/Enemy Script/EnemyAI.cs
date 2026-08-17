@@ -6,8 +6,6 @@ using UnityEngine.AI;
 [RequireComponent(typeof(NavMeshAgent))]
 public class EnemyAI : MonoBehaviour
 {
-    // Added RangedAttack as its own state so melee and ranged never fight
-    // over the same flags at the same time.
     public enum State { Patrol, Chase, MeleeAttack, RangedAttack }
 
     [Header("References")]
@@ -16,10 +14,10 @@ public class EnemyAI : MonoBehaviour
     public EnemyShooting shooting; // optional - drag EnemyShooting here if this enemy has a gun
 
     [Header("Ranges")]
-    public float chaseRange = 8f;      // player enters this -> start chasing
-    public float meleeRange = 3f;      // player enters this -> melee punch
-    public float rangedRange = 15f;    // player enters this (and meleeRange < dist) -> shoot
-    public float loseRange = 12f;      // player exceeds this -> stop chasing
+    public float chaseRange = 8f;
+    public float meleeRange = 3f;
+    public float rangedRange = 15f;
+    public float loseRange = 12f;
 
     [Header("Search Behaviour")]
     public float searchDuration = 3f;
@@ -54,6 +52,20 @@ public class EnemyAI : MonoBehaviour
             animator = GetComponent<Animator>();
     }
 
+    void OnEnable()
+    {
+        EnemyAlertManager.Instance.Register(this);
+    }
+
+    void OnDisable()
+    {
+        if (_alertManagerExists)
+            EnemyAlertManager.Instance.Unregister(this);
+    }
+
+    // Avoids creating a new manager just to unregister during scene teardown.
+    private static bool _alertManagerExists = true;
+
     void Start()
     {
         agent.speed = patrolSpeed;
@@ -72,6 +84,25 @@ public class EnemyAI : MonoBehaviour
             case State.MeleeAttack: DoMeleeAttack(); break;
             case State.RangedAttack: DoRangedAttack(); break;
         }
+    }
+
+    // ---------------- ALERT SYSTEM ----------------
+    // Called by EnemyAlertManager when ANOTHER enemy spots the player.
+    // This enemy didn't see the player itself, but starts chasing anyway.
+    public void ReceiveAlert(Vector3 alertedPosition)
+    {
+        if (currentState == State.Patrol)
+        {
+            lastKnownPlayerPos = alertedPosition;
+            ChangeState(State.Chase);
+        }
+    }
+
+    // True once this enemy is aware of the player in any way (used by
+    // the future Respawn System to check "has everyone noticed?").
+    public bool IsAlerted()
+    {
+        return currentState != State.Patrol;
     }
 
     // ---------------- PATROL ----------------
@@ -109,7 +140,6 @@ public class EnemyAI : MonoBehaviour
             agent.SetDestination(player.position);
             searchTimer = 0f;
 
-            // Melee takes priority if close enough, otherwise shoot if we have a gun.
             if (dist <= meleeRange)
             {
                 ChangeState(State.MeleeAttack);
@@ -147,13 +177,11 @@ public class EnemyAI : MonoBehaviour
 
         float dist = DistanceToPlayer();
 
-        // Left melee range entirely
         if (dist > chaseRange)
         {
             ChangeState(State.Patrol);
             return;
         }
-        // Too far for melee now - either shoot or chase
         if (dist > meleeRange)
         {
             if (shooting != null && dist <= rangedRange && CanSeePlayer())
@@ -176,7 +204,6 @@ public class EnemyAI : MonoBehaviour
         Debug.Log($"{name} attacks player with {(lastAttackIndex == 1 ? "left" : "right")} punch for {attackDamage} damage.");
     }
 
-    // Called from an Animation Event on each punch clip, near the end.
     public void OnPunchEnd()
     {
         if (currentState == State.MeleeAttack && DistanceToPlayer() <= meleeRange)
@@ -185,7 +212,6 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
-    // Called from an Animation Event on the punch clip at the hit frame.
     public void OnAttackHit()
     {
         if (player == null) return;
@@ -211,20 +237,17 @@ public class EnemyAI : MonoBehaviour
 
         float dist = DistanceToPlayer();
 
-        // Enemy got too close - switch to melee instead.
         if (dist <= meleeRange)
         {
             ChangeState(State.MeleeAttack);
             return;
         }
-        // Lost sight or too far - go back to chasing.
         if (dist > rangedRange || !CanSeePlayer())
         {
             ChangeState(State.Chase);
             return;
         }
 
-        // Still valid - let EnemyShooting handle the actual firing/cooldown.
         if (shooting != null)
             shooting.TickFiring();
     }
@@ -281,13 +304,19 @@ public class EnemyAI : MonoBehaviour
     void ChangeState(State newState)
     {
         if (currentState == newState) return;
+        State previousState = currentState;
         currentState = newState;
 
         if (newState == State.Chase) searchTimer = 0f;
         if (newState == State.MeleeAttack) PerformMeleeAttack();
 
-        // Both bools are set here, in ONE place - so they can never
-        // disagree with each other or get stuck.
+        // This enemy just spotted the player ITSELF for the first time
+        // (not via an alert from someone else) - tell everyone else.
+        if (previousState == State.Patrol && newState == State.Chase)
+        {
+            EnemyAlertManager.Instance.AlertAll(this, player.position);
+        }
+
         if (animator != null)
         {
             animator.SetBool(ANIM_IN_COMBAT, newState == State.MeleeAttack);
